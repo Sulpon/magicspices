@@ -114,6 +114,36 @@ export default async (req) => {
       return err(405, "Метод не поддерживается");
     }
 
+    // ---- склад: позиции с партиями (количество + срок окончания) ----
+    // Каждая позиция лежит отдельной записью, поэтому одновременные правки разных позиций не затирают друг друга.
+    if (section === "stock") {
+      if (m === "GET" && !id) {
+        const { blobs } = await s.list({ prefix: "stock/" });
+        const out = [];
+        for (let i = 0; i < blobs.length; i += 25) {
+          const chunk = await Promise.all(blobs.slice(i, i + 25).map((b) => s.get(b.key, { type: "json" })));
+          for (const x of chunk) if (x) out.push(x);
+        }
+        return json(out);
+      }
+      if (!id || !ID_RE.test(id)) return err(400, "Неверный идентификатор");
+      if (m === "PUT") {
+        const p = await body(req);
+        const name = String(p.name || "").trim().slice(0, 200);
+        if (!name) return err(400, "У позиции должно быть название");
+        const lots = (Array.isArray(p.lots) ? p.lots : []).slice(0, 200).map((l, i) => {
+          const qty = Number(l && l.qty);
+          const exp = l && /^\d{4}-\d{2}-\d{2}$/.test(String(l.exp || "")) ? String(l.exp) : "";
+          return { id: String((l && l.id) || "l" + i).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "l" + i, qty: Number.isFinite(qty) ? qty : 0, exp, note: String((l && l.note) || "").slice(0, 120) };
+        });
+        const item = { id, name, unit: String(p.unit || "шт").trim().slice(0, 12) || "шт", lots, updated: Date.now() };
+        await s.setJSON("stock/" + id, item);
+        return json({ ok: true, item });
+      }
+      if (m === "DELETE") { await s.delete("stock/" + id); return json({ ok: true }); }
+      return err(405, "Метод не поддерживается");
+    }
+
     // ---- загруженные страницы ----
     if (section === "pages") {
       if (m === "GET" && !id) {
