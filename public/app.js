@@ -441,7 +441,7 @@
     if ((App.stock || []).length) {
       L.push('\nСКЛАД (ручной учёт партий со сроками окончания; сегодня ' + fmtDate(todayIso()) + '). Колонки: позиция; единица; всего; партии «количество до срока»:');
       App.stock.forEach(function (it) {
-        L.push(it.name + '; ' + (it.unit || 'шт') + '; ' + nf(sumStock(it).qty) + '; ' + (it.lots || []).map(function (l) { return nf(+l.qty || 0) + (l.exp ? ' до ' + fmtDate(l.exp) : ' без срока'); }).join(', '));
+        L.push(it.name + '; ' + (it.unit || 'шт') + '; ' + nf(sumStock(it).qty) + '; ' + (perBoxOf(it) ? '[в коробке ' + perBoxOf(it) + '] ' : '') + (it.lots || []).map(function (l) { return nf(+l.qty || 0) + (l.exp ? ' до ' + fmtDate(l.exp) : ' без срока'); }).join(', '));
       });
     }
     L.push('\nПОДСКАЗКИ СИСТЕМЫ (запас ' + A.target + ' мес.):');
@@ -628,16 +628,18 @@
   function saveStockItem(it, now) {
     clearTimeout(saveTimers[it.id]); pending++; setSaveState('Сохраняю…');
     function go() {
-      return api('stock/' + encodeURIComponent(it.id), { method: 'PUT', body: { name: it.name, unit: it.unit, lots: it.lots } })
+      return api('stock/' + encodeURIComponent(it.id), { method: 'PUT', body: { name: it.name, unit: it.unit, perBox: it.perBox == null ? null : it.perBox, lots: it.lots } })
         .then(function () { pending--; if (pending <= 0) { pending = 0; setSaveState('Всё сохранено'); } },
           function (e) { pending--; setSaveState('Не сохранилось'); if (e.message !== 'auth') toast('Склад не сохранился: ' + e.message); });
     }
     if (now) return go();
     saveTimers[it.id] = setTimeout(go, 500);
   }
+  function perBoxOf(it) { if (it.perBox === 0) return 0; if (it.perBox != null && it.perBox > 0) return it.perBox; var n = packOf(it.name); return n > 1 ? n : 0; }
+  function boxTxt(it, q) { var pb = perBoxOf(it); return pb ? nf(q / pb, 2) + ' кор.' : ''; }
   function stockItem(id) { return App.stock.find(function (x) { return x.id === id; }); }
   function latestClose() { var m = {}, P = App.periods[App.periods.length - 1]; if (P) P.rows.forEach(function (r) { m[Core.key(r.name)] = r.close; }); return m; }
-  function newItem(name, unit, qty, exp) { return { id: rid('i'), name: name, unit: unit || 'шт', lots: [{ id: rid('l'), qty: qty || 0, exp: exp || '', note: '' }], updated: Date.now() }; }
+  function newItem(name, unit, qty, exp) { return { id: rid('i'), name: name, unit: unit || 'шт', perBox: null, lots: [{ id: rid('l'), qty: qty || 0, exp: exp || '', note: '' }], updated: Date.now() }; }
   var STF = [['all', 'Все'], ['expired', 'Просрочено'], ['soon', '≤ 30 дн.'], ['watch', '≤ 90 дн.'], ['none', 'Без срока'], ['empty', 'Нет в наличии']];
   var inpCss = 'font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);';
 
@@ -686,10 +688,10 @@
     var h = '<tr data-id="' + esc(it.id) + '"><td><button type="button" class="ghost" data-act="toggle" aria-expanded="' + open + '" aria-label="Партии и настройки позиции" title="Партии и настройки">' + (open ? '▾' : '▸') + '</button></td>' +
       '<td data-act="toggle" style="cursor:pointer">' + esc(it.name) + (it.lots.length > 1 ? ' <span class="badge">' + it.lots.length + ' парт.</span>' : '') + '</td>';
     if (single) {
-      h += '<td class="n"><input type="number" step="any" data-f="qty" data-lot="' + esc(l0.id) + '" value="' + (l0.qty === 0 ? '0' : esc(l0.qty)) + '" aria-label="Количество: ' + esc(it.name) + '" style="' + inpCss + 'width:92px;text-align:right"> <span class="small muted">' + u + '</span></td>' +
-        '<td><input type="date" data-f="exp" data-lot="' + esc(l0.id) + '" value="' + esc(l0.exp || '') + '" aria-label="Срок окончания: ' + esc(it.name) + '" style="' + inpCss + '"></td>';
+      h += '<td class="n"><input type="number" step="any" data-f="qty" data-lot="' + esc(l0.id) + '" value="' + (l0.qty === 0 ? '0' : esc(l0.qty)) + '" aria-label="Количество: ' + esc(it.name) + '" style="' + inpCss + 'width:92px;text-align:right"> <span class="small muted">' + u + '</span><div class="small muted" data-role="box">' + esc(boxTxt(it, +l0.qty || 0)) + '</div></td>' +
+        '<td><input type="date" data-f="exp" data-lot="' + esc(l0.id) + '" value="' + esc(l0.exp || '') + '" aria-label="Срок окончания: ' + esc(it.name) + '" style="' + inpCss + '"> <button type="button" class="ghost" data-act="split" title="Часть коробок — с другой датой окончания">+ другая дата</button></td>';
     } else {
-      h += '<td class="n" data-role="qty"><b>' + nf(sm.qty) + '</b> <span class="small muted">' + u + '</span></td><td data-role="exp">' + (sm.minExp ? 'ближайший: ' + fmtDate(sm.minExp) : '<span class="muted">—</span>') + '</td>';
+      h += '<td class="n" data-role="qty"><b>' + nf(sm.qty) + '</b> <span class="small muted">' + u + '</span><div class="small muted">' + esc(boxTxt(it, sm.qty)) + '</div></td><td data-role="exp">' + (sm.minExp ? 'ближайший: ' + fmtDate(sm.minExp) : '<span class="muted">—</span>') + '</td>';
     }
     h += '<td data-role="st">' + statusBadge(sm) + '</td><td class="n muted" data-role="sv">' + svCell(it, sm, close) + '</td></tr>';
     if (open) h += editorRow(it);
@@ -703,10 +705,11 @@
   }
   function editorRow(it) {
     var h = '<tr class="st-ed" data-ed="' + esc(it.id) + '"><td></td><td colspan="5"><div style="display:grid;gap:10px;padding:6px 0 10px">' +
-      '<div class="row" style="gap:8px"><label class="small muted">Название <input data-f="name" value="' + esc(it.name) + '" style="' + inpCss + 'min-width:260px"></label><label class="small muted">Единица <input data-f="unit" value="' + esc(it.unit || 'шт') + '" maxlength="12" style="' + inpCss + 'width:70px"></label></div>' +
-      '<table class="dtable" style="max-width:720px"><thead><tr><th class="n">Количество</th><th>Срок окончания</th><th>Комментарий (партия, поставщик)</th><th></th></tr></thead><tbody>';
+      '<div class="row" style="gap:8px"><label class="small muted">Название <input data-f="name" value="' + esc(it.name) + '" style="' + inpCss + 'min-width:260px"></label><label class="small muted">Единица <input data-f="unit" value="' + esc(it.unit || 'шт') + '" maxlength="12" style="' + inpCss + 'width:70px"></label><label class="small muted">Штук в коробке <input type="number" min="0" step="1" data-f="perbox" value="' + (perBoxOf(it) || '') + '" placeholder="не задано" style="' + inpCss + 'width:110px"></label></div>' +
+      '<table class="dtable" style="max-width:720px"><thead><tr><th class="n">Коробок</th><th class="n">Количество</th><th>Срок окончания</th><th>Комментарий (партия, поставщик)</th><th></th></tr></thead><tbody>';
+    var pbx = perBoxOf(it);
     it.lots.forEach(function (l) {
-      h += '<tr data-lotrow="' + esc(l.id) + '"><td class="n"><input type="number" step="any" data-f="qty" data-lot="' + esc(l.id) + '" value="' + esc(l.qty) + '" aria-label="Количество партии" style="' + inpCss + 'width:92px;text-align:right"></td>' +
+      h += '<tr data-lotrow="' + esc(l.id) + '"><td class="n"><input type="number" step="any" min="0" data-f="boxes" data-lot="' + esc(l.id) + '" value="' + (pbx ? Math.round((+l.qty || 0) / pbx * 100) / 100 : '') + '"' + (pbx ? '' : ' disabled title="Укажите, сколько штук в коробке"') + ' aria-label="Коробок в партии" style="' + inpCss + 'width:80px;text-align:right"></td><td class="n"><input type="number" step="any" data-f="qty" data-lot="' + esc(l.id) + '" value="' + esc(l.qty) + '" aria-label="Количество партии" style="' + inpCss + 'width:92px;text-align:right"></td>' +
         '<td><input type="date" data-f="exp" data-lot="' + esc(l.id) + '" value="' + esc(l.exp || '') + '" aria-label="Срок окончания партии" style="' + inpCss + '"> <span class="small muted" data-lotst="' + esc(l.id) + '">' + lotStatus(l) + '</span></td>' +
         '<td><input data-f="note" data-lot="' + esc(l.id) + '" value="' + esc(l.note || '') + '" maxlength="120" style="' + inpCss + 'width:100%;min-width:140px"></td>' +
         '<td><button type="button" class="ghost" data-act="rmlot" data-lot="' + esc(l.id) + '">Убрать</button></td></tr>';
@@ -750,7 +753,8 @@
     var sm = sumStock(it), close = latestClose();
     tr.querySelector('[data-role="st"]').innerHTML = statusBadge(sm);
     tr.querySelector('[data-role="sv"]').innerHTML = svCell(it, sm, close);
-    var qc = tr.querySelector('[data-role="qty"]'); if (qc) qc.innerHTML = '<b>' + nf(sm.qty) + '</b> <span class="small muted">' + esc(it.unit || 'шт') + '</span>';
+    var qc = tr.querySelector('[data-role="qty"]'); if (qc) qc.innerHTML = '<b>' + nf(sm.qty) + '</b> <span class="small muted">' + esc(it.unit || 'шт') + '</span><div class="small muted">' + esc(boxTxt(it, sm.qty)) + '</div>';
+    var bx = tr.querySelector('[data-role="box"]'); if (bx && it.lots[0]) bx.textContent = boxTxt(it, +it.lots[0].qty || 0);
     var ec = tr.querySelector('[data-role="exp"]'); if (ec) ec.innerHTML = sm.minExp ? 'ближайший: ' + fmtDate(sm.minExp) : '<span class="muted">—</span>';
     drawKpis();
   }
@@ -765,14 +769,23 @@
       if (dup) { toast('Позиция с таким названием уже есть'); inp.value = it.name; return; }
       it.name = nm;
     } else if (f === 'unit') { it.unit = inp.value.trim().slice(0, 12) || 'шт'; }
+    else if (f === 'perbox') { var pv = parseFloat(String(inp.value).replace(',', '.')); it.perBox = isFinite(pv) && pv > 0 ? pv : 0; }
     else {
       var lot = it.lots.find(function (l) { return l.id === inp.dataset.lot; }); if (!lot) return;
-      if (f === 'qty') { var v = parseFloat(String(inp.value).replace(',', '.')); lot.qty = isFinite(v) ? v : 0; if (!isFinite(v)) inp.value = '0'; }
+      if (f === 'qty') {
+        var v = parseFloat(String(inp.value).replace(',', '.')); lot.qty = isFinite(v) ? v : 0; if (!isFinite(v)) inp.value = '0';
+        var bi = tr.querySelector('input[data-f="boxes"][data-lot="' + lot.id + '"]'), pb0 = perBoxOf(it); if (bi && pb0) bi.value = Math.round(lot.qty / pb0 * 100) / 100;
+      }
+      if (f === 'boxes') {
+        var bv = parseFloat(String(inp.value).replace(',', '.')), pb1 = perBoxOf(it); if (!pb1) return;
+        lot.qty = isFinite(bv) ? Math.round(bv * pb1 * 1000) / 1000 : 0;
+        var qi = tr.querySelector('input[data-f="qty"][data-lot="' + lot.id + '"]'); if (qi) qi.value = lot.qty;
+      }
       if (f === 'exp') { lot.exp = inp.value || ''; var ls = document.querySelector('[data-lotst="' + lot.id + '"]'); if (ls) ls.textContent = lotStatus(lot); }
       if (f === 'note') lot.note = inp.value.trim();
     }
     saveStockItem(it); refreshRow(it);
-    if (f === 'name' || f === 'unit') { var main = document.querySelector('#stBody tr[data-id="' + it.id + '"]'); if (main) { var open = stockState.open[it.id]; drawStock(); } }
+    if (f === 'name' || f === 'unit' || f === 'perbox') drawStock();
   }
 
   function onStockClick(e) {
@@ -780,6 +793,7 @@
     var tr = b.closest('tr[data-id], tr[data-ed]'), id = tr && (tr.dataset.id || tr.dataset.ed), it = id && stockItem(id); if (!it) return;
     var act = b.dataset.act;
     if (act === 'toggle') { stockState.open[id] = !stockState.open[id]; stockState.del = null; drawStock(); return; }
+    if (act === 'split') { it.lots.push({ id: rid('l'), qty: 0, exp: '', note: '' }); stockState.open[id] = true; saveStockItem(it); drawStock(); toast('Добавлена вторая партия: укажите, сколько коробок с другой датой, и уменьшите количество в первой.'); return; }
     if (act === 'addlot') { it.lots.push({ id: rid('l'), qty: 0, exp: '', note: '' }); saveStockItem(it); drawStock(); return; }
     if (act === 'rmlot') {
       if (it.lots.length <= 1) { toast('У позиции должна остаться хотя бы одна партия. Чтобы убрать позицию целиком, нажмите «Удалить позицию».'); return; }
@@ -826,7 +840,7 @@
     function worker() {
       if (i >= items.length) return Promise.resolve();
       var it = items[i++];
-      return api('stock/' + encodeURIComponent(it.id), { method: 'PUT', body: { name: it.name, unit: it.unit, lots: it.lots } })
+      return api('stock/' + encodeURIComponent(it.id), { method: 'PUT', body: { name: it.name, unit: it.unit, perBox: null, lots: it.lots } })
         .then(function () { App.stock.push(it); done++; }, function () { fail++; })
         .then(function () { setSaveState('Добавлено ' + done + ' из ' + items.length); return worker(); });
     }

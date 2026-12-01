@@ -136,7 +136,8 @@ export default async (req) => {
           const exp = l && /^\d{4}-\d{2}-\d{2}$/.test(String(l.exp || "")) ? String(l.exp) : "";
           return { id: String((l && l.id) || "l" + i).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40) || "l" + i, qty: Number.isFinite(qty) ? qty : 0, exp, note: String((l && l.note) || "").slice(0, 120) };
         });
-        const item = { id, name, unit: String(p.unit || "шт").trim().slice(0, 12) || "шт", lots, updated: Date.now() };
+        const pb = Number(p.perBox);
+        const item = { id, name, unit: String(p.unit || "шт").trim().slice(0, 12) || "шт", perBox: p.perBox != null && Number.isFinite(pb) && pb >= 0 ? Math.min(pb, 100000) : null, lots, updated: Date.now() };
         await s.setJSON("stock/" + id, item);
         return json({ ok: true, item });
       }
