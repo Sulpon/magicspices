@@ -652,13 +652,14 @@
       '<input id="stQ" type="search" placeholder="Найти позицию" style="' + inpCss + 'padding:8px 10px;min-width:180px;flex:1 1 180px">' +
       '<div class="seg" id="stF">' + STF.map(function (x) { return '<button type="button" data-f="' + x[0] + '">' + x[1] + '</button>'; }).join('') + '</div>' +
       '<label class="small muted row" style="gap:6px">Сортировать<select id="stS" style="' + inpCss + '"><option value="name">по названию</option><option value="exp">по сроку окончания</option><option value="qtyd">по количеству (больше сверху)</option><option value="qtya">по количеству (меньше сверху)</option></select></label></div>' +
-      '<div class="row" style="margin-bottom:12px;gap:8px"><button type="button" class="primary" id="stAdd">+ Позиция</button><button type="button" id="stImp"></button><button type="button" id="stXlsx">Скачать .xlsx</button></div>' +
+      '<div class="row" style="margin-bottom:12px;gap:8px"><button type="button" class="primary" id="stAdd">+ Позиция</button><button type="button" id="stQuick" title="Вставьте строку вида: Приправа для рыбы лимонная 24 коробок 27.06, 5 коробок 24.05">Быстрый ввод партий</button><button type="button" id="stImp"></button><button type="button" id="stXlsx">Скачать .xlsx</button></div>' +
       '<div class="scrollbox" style="max-height:none"><table class="dtable"><thead><tr><th style="width:34px"></th><th>Позиция</th><th class="n">Количество</th><th>Срок окончания</th><th>Статус</th><th class="n">По сводному</th></tr></thead><tbody id="stBody"></tbody></table></div></section>';
     $('stQ').value = stockState.q; $('stS').value = stockState.sort;
     $('stQ').oninput = function () { stockState.q = this.value; drawStock(); };
     $('stS').onchange = function () { stockState.sort = this.value; lsSet('ms.stockui', { f: stockState.f, sort: stockState.sort }); drawStock(); };
     $('stF').onclick = function (e) { var b = e.target.closest('button[data-f]'); if (!b) return; stockState.f = b.dataset.f; lsSet('ms.stockui', { f: stockState.f, sort: stockState.sort }); drawStock(); };
     $('stAdd').onclick = openAddItem;
+    $('stQuick').onclick = openQuickEntry;
     $('stImp').onclick = importFromSummary;
     $('stXlsx').onclick = exportStock;
     $('stBody').addEventListener('change', onStockChange);
@@ -829,6 +830,84 @@
       var q = parseFloat(back.querySelector('#niQty').value.replace(',', '.'));
       var it = newItem(name, back.querySelector('#niUnit').value.trim() || 'шт', isFinite(q) ? q : 0, back.querySelector('#niExp').value);
       App.stock.push(it); saveStockItem(it, true); close(); stockState.q = ''; $('stQ').value = ''; stockState.f = 'all'; drawStock(); toast('Позиция добавлена');
+    };
+  }
+
+
+  // ---- быстрый ввод партий одной строкой ----
+  function stems(t) {
+    return String(t).toLowerCase().replace(/ё/g, 'е').split(/[^a-zа-я]+/).filter(function (w) { return w.length > 1; }).map(function (w) { return w.slice(0, 5); });
+  }
+  function bestMatches(text, n) {
+    var q = stems(text); if (!q.length) return [];
+    return App.stock.map(function (it) {
+      var st = stems(it.name), hit = q.filter(function (w) { return st.indexOf(w) >= 0; }).length;
+      return { it: it, score: hit / q.length, extra: st.filter(function (w) { return q.indexOf(w) < 0; }).length };
+    }).filter(function (x) { return x.score >= 0.5; }).sort(function (a, b) { return b.score - a.score || a.extra - b.extra; }).slice(0, n || 8);
+  }
+  function parseBatches(text) {
+    var re = /(\d+(?:[.,]\d+)?)\s*(коробк\S*|короб\S*|кор\.?|ящик\S*|шт\.?|штук\S*)?\s*(?:до|по|—|–|-|:)?\s*(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?!\d)/gi;
+    var m, first = -1, lots = [], now = new Date(), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    while ((m = re.exec(text))) {
+      if (first < 0) first = m.index;
+      var d = +m[3], mo = +m[4], y = m[5] ? +m[5] : 0; if (y && y < 100) y += 2000;
+      if (!y) { y = t0.getFullYear(); if (new Date(y, mo - 1, d) < t0) y++; }
+      var dt = new Date(y, mo - 1, d);
+      if (mo < 1 || mo > 12 || d < 1 || dt.getMonth() !== mo - 1) continue;
+      lots.push({ qty: parseFloat(m[1].replace(',', '.')), units: /^(шт|штук)/i.test(m[2] || ''), exp: y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2), yearGiven: !!m[5] });
+    }
+    var name = (first < 0 ? text : text.slice(0, first)).replace(/[\s,;:—–-]+$/, '').trim();
+    return { name: name, lots: lots };
+  }
+  function openQuickEntry() {
+    var back = document.createElement('div'); back.className = 'dialog-back';
+    back.innerHTML = '<form class="dialog" style="max-width:640px"><h2 style="margin:0">Быстрый ввод партий</h2>' +
+      '<p class="small muted" style="margin:0">Вставьте одну строку: название, затем «количество коробок и дата окончания» через запятую. Например:<br><i>Приправа для рыбы лимонная 24 коробок 27.06, 5 коробок 24.05, 1 коробка 07.03, 20 коробок 08.09</i><br>Если год не указан, берётся ближайшая будущая дата. Дальше проверьте разбор и нажмите «Записать».</p>' +
+      '<label class="field" style="max-width:none"><span class="small muted">Строка</span><textarea id="qeText" rows="3" style="font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%"></textarea></label>' +
+      '<label class="field" style="max-width:none"><span class="small muted">Позиция на складе</span><input id="qeItem" list="qeList" autocomplete="off"><datalist id="qeList">' + App.stock.map(function (x) { return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist></label>' +
+      '<div id="qeInfo" class="small"></div><div id="qeLots"></div>' +
+      '<div class="row" style="gap:14px"><label class="small row" style="gap:6px"><input type="radio" name="qeMode" value="replace" checked> Заменить все партии позиции</label><label class="small row" style="gap:6px"><input type="radio" name="qeMode" value="add"> Добавить к существующим</label></div>' +
+      '<div class="row" style="justify-content:flex-end;gap:8px"><button type="button" id="qeCancel">Отмена</button><button type="submit" class="primary" id="qeOk">Записать</button></div></form>';
+    document.body.appendChild(back);
+    var $q = function (id) { return back.querySelector('#' + id); }, rows = [], itemTouched = false;
+    function close() { back.remove(); }
+    $q('qeCancel').onclick = close; back.addEventListener('mousedown', function (e) { if (e.target === back) close(); });
+    function curItem() { var v = $q('qeItem').value.trim().toLowerCase(); return App.stock.find(function (x) { return x.name.toLowerCase() === v; }); }
+    function drawLots() {
+      var it = curItem(), pb = it ? perBoxOf(it) : 0, needPb = rows.some(function (r) { return !r.units; }) && !pb;
+      $q('qeInfo').innerHTML = !it ? '<span style="color:var(--neg-ink)">Позиция не выбрана: начните вводить название в поле выше.</span>' :
+        'Позиция: <b>' + esc(it.name) + '</b>' + (pb ? ' · в коробке ' + pb + ' шт' : ' · <label>штук в коробке <input type="number" min="1" id="qePb" style="' + inpCss + 'width:80px"></label>');
+      $q('qeLots').innerHTML = rows.length ? '<table class="dtable"><thead><tr><th class="n">Количество</th><th>Единица</th><th>Срок окончания</th><th>Штук</th><th></th></tr></thead><tbody>' + rows.map(function (r, i) {
+        return '<tr><td class="n"><input type="number" step="any" min="0" data-i="' + i + '" data-k="qty" value="' + r.qty + '" style="' + inpCss + 'width:80px;text-align:right"></td>' +
+          '<td><select data-i="' + i + '" data-k="units" style="' + inpCss + '"><option value="0"' + (r.units ? '' : ' selected') + '>коробок</option><option value="1"' + (r.units ? ' selected' : '') + '>штук</option></select></td>' +
+          '<td><input type="date" data-i="' + i + '" data-k="exp" value="' + esc(r.exp) + '" style="' + inpCss + '"></td>' +
+          '<td class="n muted">' + (r.units ? nf(r.qty) : pb ? nf(r.qty * pb) : '—') + '</td><td><button type="button" class="ghost" data-rm="' + i + '">Убрать</button></td></tr>';
+      }).join('') + '</tbody></table>' : '<p class="small muted" style="margin:0">Партий пока не найдено: после названия нужны пары «количество … дата», например «5 коробок 24.05».</p>';
+      var pbi = $q('qePb'); if (pbi) pbi.onchange = function () { var v = parseFloat(pbi.value); if (v > 0) { it.perBox = v; drawLots(); } };
+      $q('qeLots').querySelectorAll('[data-i]').forEach(function (el) {
+        el.onchange = function () { var r = rows[+el.dataset.i], k = el.dataset.k; if (k === 'qty') r.qty = parseFloat(el.value) || 0; else if (k === 'units') r.units = el.value === '1'; else r.exp = el.value; drawLots(); };
+      });
+      $q('qeLots').querySelectorAll('[data-rm]').forEach(function (b) { b.onclick = function () { rows.splice(+b.dataset.rm, 1); drawLots(); }; });
+    }
+    function parse() {
+      var r = parseBatches($q('qeText').value); rows = r.lots;
+      if (!itemTouched) { var m = bestMatches(r.name, 1); $q('qeItem').value = m.length ? m[0].it.name : r.name; }
+      drawLots();
+    }
+    $q('qeText').oninput = parse; $q('qeItem').oninput = function () { itemTouched = true; drawLots(); };
+    $q('qeText').focus();
+    back.querySelector('form').onsubmit = function (e) {
+      e.preventDefault();
+      var it = curItem(); if (!it) { toast('Выберите позицию из списка'); return; }
+      var pb = perBoxOf(it), good = rows.filter(function (r) { return r.exp && r.qty > 0; });
+      if (!good.length) { toast('Нет партий для записи'); return; }
+      if (good.some(function (r) { return !r.units; }) && !pb) { toast('Укажите, сколько штук в коробке'); return; }
+      var lots = good.map(function (r) { return { id: rid('l'), qty: r.units ? r.qty : Math.round(r.qty * pb * 1000) / 1000, exp: r.exp, note: '' }; });
+      var mode = back.querySelector('input[name="qeMode"]:checked').value;
+      var old = mode === 'add' ? it.lots.filter(function (l) { return (+l.qty || 0) > 0 || l.exp; }) : [];
+      it.lots = old.concat(lots).sort(function (a, b) { return (a.exp || '9') < (b.exp || '9') ? -1 : 1; });
+      saveStockItem(it, true); stockState.open[it.id] = true; stockState.q = it.name; stockState.f = 'all'; $('stQ').value = it.name; close(); drawStock();
+      toast('Записано партий: ' + lots.length + ' — ' + it.name);
     };
   }
 
