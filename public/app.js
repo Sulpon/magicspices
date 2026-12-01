@@ -851,7 +851,7 @@
     while ((m = re.exec(text))) {
       if (first < 0) first = m.index;
       var d = +m[3], mo = +m[4], y = m[5] ? +m[5] : 0; if (y && y < 100) y += 2000;
-      if (!y) { y = t0.getFullYear(); if (new Date(y, mo - 1, d) < t0) y++; }
+      if (!y) y = t0.getFullYear();
       var dt = new Date(y, mo - 1, d);
       if (mo < 1 || mo > 12 || d < 1 || dt.getMonth() !== mo - 1) continue;
       lots.push({ qty: parseFloat(m[1].replace(',', '.')), units: /^(шт|штук)/i.test(m[2] || ''), exp: y + '-' + ('0' + mo).slice(-2) + '-' + ('0' + d).slice(-2), yearGiven: !!m[5] });
@@ -862,7 +862,7 @@
   function openQuickEntry() {
     var back = document.createElement('div'); back.className = 'dialog-back';
     back.innerHTML = '<form class="dialog" style="max-width:640px"><h2 style="margin:0">Быстрый ввод партий</h2>' +
-      '<p class="small muted" style="margin:0">Вставьте одну строку: название, затем «количество коробок и дата окончания» через запятую. Например:<br><i>Приправа для рыбы лимонная 24 коробок 27.06, 5 коробок 24.05, 1 коробка 07.03, 20 коробок 08.09</i><br>Если год не указан, берётся ближайшая будущая дата. Дальше проверьте разбор и нажмите «Записать».</p>' +
+      '<p class="small muted" style="margin:0">Вставьте одну строку: название, затем «количество коробок и дата окончания» через запятую. Например:<br><i>Приправа для рыбы лимонная 24 коробок 27.06, 5 коробок 24.05, 1 коробка 07.03, 20 коробок 08.09</i><br>Если год не указан, берётся текущий. Дальше проверьте разбор и нажмите «Записать».</p>' +
       '<label class="field" style="max-width:none"><span class="small muted">Строка</span><textarea id="qeText" rows="3" style="font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);width:100%"></textarea></label>' +
       '<label class="field" style="max-width:none"><span class="small muted">Позиция на складе</span><input id="qeItem" list="qeList" autocomplete="off"><datalist id="qeList">' + App.stock.map(function (x) { return '<option value="' + esc(x.name) + '">'; }).join('') + '</datalist></label>' +
       '<div id="qeInfo" class="small"></div><div id="qeLots"></div>' +
