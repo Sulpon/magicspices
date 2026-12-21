@@ -113,6 +113,9 @@ var Core = (function () {
                head.match(/Приходная\s+накладная\s*№\s*(\S+)\s+от\s+(\d{1,2})\.(\d{1,2})\.(\d{4})/i);
     if (mInv) return parseInvoice(rows, mInv, sheetName, fileName);
 
+    // Заявление о ввозе товаров и уплате косвенных налогов (форма 328.00)
+    if (/Заявление\s+о\s+ввозе\s+товаров/i.test(head)) return parseImportDeclaration(rows, sheetName, fileName);
+
     // Отчет о реализации
     var mRep = head.match(/Отч[её]т\s+о\s+реализации[^\n]*?за\s+([А-Яа-яЁё]+)\s+(\d{4})/i);
     if (mRep) return parseReport(rows, mRep, sheetName, fileName, hidden);
@@ -147,6 +150,57 @@ var Core = (function () {
       for (var c = cQty + 1; c < (cPrice > cQty ? cPrice : cQty + 6); c++) if (typeof row[c] === 'string' && txt(row[c])) { unit = txt(row[c]); break; }
       res.items.push({ name: name, qty: q, code: cCode >= 0 ? txt(row[cCode]) : '', unit: unit, sum: cSumI >= 0 ? num(row[cSumI]) : null });
     }
+    res.hash = hashRows(res.items);
+    return res;
+  }
+
+  // Заявление о ввозе: список ввезённых товаров с количеством и датой принятия на учёт — это тоже приход
+  function parseImportDeclaration(rows, sheetName, fileName) {
+    var res = { kind: 'prihod', source: 'declaration', number: '', date: '', ym: null, title: 'Заявление о ввозе', sheet: sheetName, file: fileName, items: [], warnings: [] };
+    var cell = function (r, c) { return txt(rows[r] && rows[r][c]); };
+    // номер и дата заявления
+    for (var r = 0; r < Math.min(rows.length, 80); r++) {
+      var low = rows[r].map(function (v) { return txt(v).toLowerCase(); });
+      if (low.indexOf('номер') >= 0 && low.indexOf('число') >= 0 && rows[r + 1]) {
+        var nx = rows[r + 1].map(txt).filter(Boolean);
+        res.number = nx[0] || '';
+        var md = nx.join(' ').match(/(\d{1,2})\s+([А-Яа-яЁё]+)\s+(\d{4})/);
+        if (md) { var mi = monthIndex(md[2]); res.date = pad(+md[1]) + '.' + pad(mi + 1) + '.' + md[3]; res.docYm = ym(+md[3], mi); }
+        break;
+      }
+    }
+    // шапка таблицы товаров
+    var hr = -1, cName = -1, cQty = -1, cUnit = -1, cCode = -1, cAcc = -1;
+    for (r = 0; r < rows.length; r++) {
+      var lw = rows[r].map(function (v) { return txt(v).toLowerCase().replace(/\s+/g, ' '); });
+      var a = lw.findIndex(function (v) { return /^наименование товара/.test(v); }), b = lw.findIndex(function (v) { return /^количество товара/.test(v); });
+      if (a >= 0 && b >= 0) {
+        hr = r; cName = a; cQty = b;
+        cUnit = lw.findIndex(function (v) { return /^единица измерения/.test(v); });
+        cCode = lw.findIndex(function (v) { return /^код товара/.test(v); });
+        cAcc = lw.findIndex(function (v) { return /^дата принятия/.test(v); });
+        break;
+      }
+    }
+    if (hr < 0) { res.warnings.push('Не нашёл таблицу товаров в заявлении о ввозе'); return res; }
+    var accYm = {};
+    for (r = hr + 1; r < rows.length; r++) {
+      var row = rows[r], first = txt(row[0]);
+      if (/^итого/i.test(first)) break;
+      if (!/^\d+$/.test(first)) continue;                  // строки шапки (1, 2, 3 … нумерация столбцов) отсекаются ниже по названию
+      var name = txt(row[cName]), q = num(row[cQty]);
+      if (!name || q == null || /^\d+$/.test(name)) continue;
+      res.items.push({ name: name, qty: q, code: cCode >= 0 ? txt(row[cCode]) : '', unit: (cUnit >= 0 && txt(row[cUnit])) || 'шт', sum: null });
+      var da = cAcc >= 0 ? txt(row[cAcc]).match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/) : null;
+      if (da) { var k = ym(+da[3], +da[2] - 1); accYm[k] = (accYm[k] || 0) + 1; }
+    }
+    // месяц прихода — по дате принятия на учёт (чаще всего), иначе по дате заявления
+    var best = null; Object.keys(accYm).forEach(function (k) { if (best == null || accYm[k] > accYm[best]) best = k; });
+    res.ym = best != null ? +best : (res.docYm != null ? res.docYm : null);
+    if (res.ym == null) res.warnings.push('Не нашёл дату — выберите месяц вручную');
+    else if (res.docYm != null && res.docYm !== res.ym) res.warnings.push('Заявление от ' + res.date + ', но товар принят на учёт в другом месяце — записал по дате принятия. Можно поменять месяц выше.');
+    res.title = 'Заявление о ввозе № ' + (res.number || '?') + (res.date ? ' от ' + res.date : '');
+    res.warnings.push('Это налоговое заявление на те же поставки, что и приходные накладные. Если накладные этих поставок уже загружены, не добавляйте заявление — приход посчитается дважды.');
     res.hash = hashRows(res.items);
     return res;
   }
