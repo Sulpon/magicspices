@@ -104,14 +104,15 @@
   }
 
   // ======================= маршруты =======================
-  var VIEWS = ['dash', 'stock', 'ai', 'calc', 'pages', 'settings'];
+  var VIEWS = ['dash', 'stock', 'lots', 'ai', 'calc', 'pages', 'settings'];
   function route() {
     var h = (location.hash || '#dash').slice(1).split('/');
     var v = VIEWS.indexOf(h[0]) >= 0 ? h[0] : 'dash';
     VIEWS.forEach(function (x) { $('v-' + x).hidden = x !== v; });
-    document.querySelectorAll('nav.tabs a').forEach(function (a) { a.setAttribute('aria-current', a.getAttribute('href') === '#' + v ? 'page' : 'false'); });
+    document.querySelectorAll('nav.tabs a').forEach(function (a) { a.setAttribute('aria-current', a.getAttribute('href') === '#' + (v === 'lots' ? 'stock' : v) ? 'page' : 'false'); });
     if (v === 'dash') renderDash();
-    if (v === 'stock') renderStock();
+    if (v === 'stock') renderMap();
+    if (v === 'lots') renderStock();
     if (v === 'ai') renderAI();
     if (v === 'pages') renderPages(h[1]);
     if (v === 'settings') renderSettings();
@@ -507,6 +508,43 @@
     var T = { а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya' };
     return String(s).toLowerCase().replace(/[а-яё]/g, function (c) { return T[c] || ''; }).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'page';
   }
+  // ======================= карта склада =======================
+  // Сама карта (товары и остатки) лежит в хранилище как обычная страница, а не в коде: репозиторий публичный.
+  var MAP_ID = 'karta-sklada-spetsiy';
+  function renderMap() {
+    var box = $('map'), meta = App.pages.find(function (p) { return p.id === MAP_ID; });
+    var lots = '<a href="#lots">Учёт партий и сроков</a>';
+    if (!meta) {
+      box.innerHTML = '<div class="row spread"><h1 style="margin:0">Склад</h1>' + lots + '</div>' +
+        '<label class="drop" id="mapDrop" for="mapFile"><strong>Загрузить карту склада</strong><span class="small muted">Нажмите и выберите файл «Карта склада специй.html»</span><input type="file" id="mapFile" accept=".html,.htm"></label>';
+      var drop = $('mapDrop');
+      ['dragenter', 'dragover'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add('over'); }); });
+      ['dragleave', 'drop'].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove('over'); }); });
+      drop.addEventListener('drop', function (e) { uploadMap(e.dataTransfer.files[0]); });
+    } else {
+      box.innerHTML = '<div class="row spread"><h1 style="margin:0">Склад</h1><div class="row">' + lots +
+        '<button type="button" class="ghost" id="mapNew">Обновить карту</button><input type="file" id="mapFile" accept=".html,.htm" hidden></div></div>' +
+        '<p class="small muted" id="mapState" role="status">Загружаю карту…</p><iframe class="frame" id="mapFrame" title="Карта склада" sandbox="allow-scripts allow-same-origin"></iframe>';
+      $('mapNew').onclick = function () { $('mapFile').click(); };
+      api('pages/' + MAP_ID).then(function (p) { if (!$('mapFrame')) return; $('mapFrame').srcdoc = p.html; $('mapState').hidden = true; },
+        function (e) { if ($('mapState')) $('mapState').textContent = 'Карта не загрузилась: ' + e.message; });
+    }
+    $('mapFile').onchange = function () { var f = this.files[0]; this.value = ''; uploadMap(f); };
+  }
+  function uploadMap(f) {
+    if (!f) return;
+    if (!/\.html?$/i.test(f.name)) { toast('Нужен файл .html'); return; }
+    f.text().then(function (html) {
+      if (!/<title>[^<]*Карта склада/i.test(html)) throw new Error('Это не карта склада. Выберите файл «Карта склада специй.html»');
+      var dm = new DOMParser().parseFromString(html, 'text/html').querySelector('meta[name="description"]');
+      return api('pages/' + MAP_ID, { method: 'PUT', body: { title: 'Карта склада специй', desc: dm ? dm.getAttribute('content') || '' : '', html: html } });
+    }).then(function (r) {
+      var i = App.pages.findIndex(function (p) { return p.id === MAP_ID; });
+      if (i >= 0) App.pages[i] = r.page; else App.pages.push(r.page);
+      toast('Карта загружена'); renderMap();
+    }).catch(function (e) { if (e.message !== 'auth') toast(e.message); });
+  }
+
   function renderPages(openId) {
     var box = $('pages');
     if (openId) {
@@ -645,7 +683,7 @@
 
   function renderStock() {
     var box = $('stock');
-    box.innerHTML = '<div class="periodbar"><h1 style="margin:0">Склад</h1><span class="small muted" id="stSave" aria-live="polite"></span></div>' +
+    box.innerHTML = '<div class="periodbar"><div style="display:grid;gap:4px"><a href="#stock">← Карта склада</a><h1 style="margin:0">Учёт партий</h1></div><span class="small muted" id="stSave" aria-live="polite"></span></div>' +
       '<div class="kpis" id="stKpis"></div>' +
       '<section class="panel"><p class="small muted" style="margin:0 0 10px">Здесь вы сами ведёте остатки: у каждой позиции есть количество и срок окончания. Если товар пришёл несколькими партиями с разными сроками, откройте позицию (▸) и добавьте партии. Правки сохраняются сразу и видны всем.</p>' +
       '<div class="row" style="margin-bottom:10px;gap:8px">' +
